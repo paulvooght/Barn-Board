@@ -4,7 +4,7 @@
 
 The free Supabase plan auto-pauses a project after about 7 days with no API
 activity — that takes the whole app down. This workflow writes to the database
-every day so it never goes idle, and fails loudly (GitHub emails the repo
+every day to keep it from going idle, and fails loudly (GitHub emails the repo
 owner) if the ping doesn't get a real response, so it also acts as an
 early-warning monitor.
 
