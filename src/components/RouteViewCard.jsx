@@ -36,7 +36,6 @@ export default function RouteViewCard({
   imgSrcSet,
   imgSizes,
   userRouteData,
-  communityRatings,
   communityGrades,
   profilesById,
   displayName,
@@ -77,7 +76,6 @@ export default function RouteViewCard({
 }) {
   // Resolve per-user and community data for this specific route
   const urd = userRouteData[route.id] || {};
-  const cr = communityRatings[route.id] || null;
   const cg = communityGrades[route.id] || null;
 
   const isCreator = route.creatorId === user?.id;

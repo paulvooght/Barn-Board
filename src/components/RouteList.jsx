@@ -8,7 +8,7 @@ import { HOLD_TYPES, STYLES, V_GRADE_INDEX, FONT_GRADE_INDEX, displayGrade, getY
 const SORT_OPTIONS = [
   { key: 'date',   label: 'Date' },
   { key: 'grade',  label: 'Grade' },
-  { key: 'rating', label: 'Rating' },
+  { key: 'popular', label: 'Popular' },
 ];
 
 // Sentinel for activePlaylist: the "Recent" tile (routes from the last session).
@@ -21,8 +21,8 @@ function getMissingHoldCount(route, holdIdSet) {
 
 export default function RouteList({
   routes, grades, gradeSystem, playlists, allHolds,
-  userRouteData, communityRatings, communityGrades,
-  onViewRoute, onCreateNew, onRateRoute, onToggleSent,
+  userRouteData, communityReactions, communityGrades,
+  onViewRoute, onCreateNew, onReactRoute, onToggleSent,
   onCreatePlaylist, onDeletePlaylist, onRenamePlaylist, onRemoveRouteFromPlaylist,
   onFetchSharedPlaylists, onTogglePlaylistShared, onAddSharedPlaylist, userId,
   recentSession, showRecentTile,
@@ -33,7 +33,7 @@ export default function RouteList({
   filterMemory,
 }) {
   const urd = userRouteData || {};
-  const cr = communityRatings || {};
+  const cr = communityReactions || {};
   const cg = communityGrades || {};
   // This list unmounts whenever a route is opened, which would reset every filter on the way back
   // (an admin reviewing private videos would have to set the Private filter again after each one).
@@ -43,7 +43,7 @@ export default function RouteList({
   const [showFilters, setShowFilters] = useState(false);
   // Open straight away when an Advanced filter is active, so none is ever hidden.
   const [showAdvanced, setShowAdvanced] = useState(
-    () => !!saved.filterRatings?.length || !!saved.filterHoldTypes?.length || !!saved.filterStyles?.length
+    () => !!saved.filterReaction || !!saved.filterHoldTypes?.length || !!saved.filterStyles?.length
   );
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [activePlaylist, setActivePlaylist] = useState(null);
@@ -76,7 +76,7 @@ export default function RouteList({
   // Filter state. A grade of '' means no limit at that end of the slider.
   const [filterGradeFrom, setFilterGradeFrom] = useState(saved.filterGradeFrom ?? '');
   const [filterGradeTo, setFilterGradeTo] = useState(saved.filterGradeTo ?? '');
-  const [filterRatings, setFilterRatings] = useState(saved.filterRatings ?? []); // star counts, any mix
+  const [filterReaction, setFilterReaction] = useState(saved.filterReaction ?? ''); // '' | 'liked' | 'bangers' (one at a time)
   const [filterHoldTypes, setFilterHoldTypes] = useState(saved.filterHoldTypes ?? []);
   const [filterStyles, setFilterStyles] = useState(saved.filterStyles ?? []);
   const [filterSetter, setFilterSetter] = useState(saved.filterSetter ?? '');
@@ -89,11 +89,11 @@ export default function RouteList({
   useEffect(() => {
     if (!filterMemory) return;
     filterMemory.current = {
-      hideSent, showHiddenAngles, filterGradeFrom, filterGradeTo, filterRatings,
+      hideSent, showHiddenAngles, filterGradeFrom, filterGradeTo, filterReaction,
       filterHoldTypes, filterStyles, filterSetter,
       filterVideoPrivate, filterVideoPublic, filterVideoAny,
     };
-  }, [filterMemory, hideSent, showHiddenAngles, filterGradeFrom, filterGradeTo, filterRatings,
+  }, [filterMemory, hideSent, showHiddenAngles, filterGradeFrom, filterGradeTo, filterReaction,
     filterHoldTypes, filterStyles, filterSetter, filterVideoPrivate, filterVideoPublic, filterVideoAny]);
 
   const toggleFilter = (list, setter, val) => {
@@ -105,7 +105,7 @@ export default function RouteList({
       setSortAsc(prev => !prev); // flip direction
     } else {
       setSortKey(key);
-      // sensible defaults: date → newest first, grade → easiest first, rating → highest first
+      // sensible defaults: date → newest first, grade → easiest first, popular → most first
       setSortAsc(key === 'grade');
     }
     setShowSortMenu(false);
@@ -168,9 +168,9 @@ export default function RouteList({
     filtered = filtered.filter(r => inRange(r.grade) || (showHiddenAngles && (r.angleGrades || []).some(ag => inRange(ag.grade))));
   }
 
-  // Rounded the same way the card rounds its stars, so a route showing 4 stars matches 4★.
-  // Unrated routes round to 0, which no button matches.
-  if (filterRatings.length > 0) filtered = filtered.filter(r => filterRatings.includes(Math.round(cr[r.id]?.avg || 0)));
+  // Liked = at least one like (a banger counts as a like); Bangers = at least one banger
+  if (filterReaction === 'liked') filtered = filtered.filter(r => (cr[r.id]?.likes || 0) >= 1);
+  if (filterReaction === 'bangers') filtered = filtered.filter(r => (cr[r.id]?.bangers || 0) >= 1);
   if (filterHoldTypes.length > 0) filtered = filtered.filter(r =>
     filterHoldTypes.every(ht => r.holdTypes?.includes(ht))
   );
@@ -204,17 +204,18 @@ export default function RouteList({
       cmp = new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
     } else if (sortKey === 'grade') {
       cmp = gradeRank(a.grade) - gradeRank(b.grade);
-    } else if (sortKey === 'rating') {
-      cmp = (cr[a.id]?.avg || 0) - (cr[b.id]?.avg || 0);
+    } else if (sortKey === 'popular') {
+      // bangers first, then likes
+      cmp = ((cr[a.id]?.bangers || 0) - (cr[b.id]?.bangers || 0)) || ((cr[a.id]?.likes || 0) - (cr[b.id]?.likes || 0));
     }
     return sortAsc ? cmp : -cmp;
   });
 
   // The search box sits above the Filter button, so it isn't counted as a filter
-  const hasActiveFilters = activeFrom || activeTo || filterRatings.length > 0 || filterHoldTypes.length > 0 || filterStyles.length > 0 || showHiddenAngles || videoFilterOn;
+  const hasActiveFilters = activeFrom || activeTo || !!filterReaction || filterHoldTypes.length > 0 || filterStyles.length > 0 || showHiddenAngles || videoFilterOn;
   const searchActive = !!filterSetter.trim();
-  // Rating, hold types and style live in the Advanced section: flag it when one of them is on
-  const advancedActive = filterRatings.length > 0 || filterHoldTypes.length > 0 || filterStyles.length > 0;
+  // Reaction, hold types and style live in the Advanced section: flag it when one of them is on
+  const advancedActive = !!filterReaction || filterHoldTypes.length > 0 || filterStyles.length > 0;
   // Video filter on but the video list hasn't loaded: the list can't be filtered honestly yet
   const videoUnloaded = videoFilterOn && routeVideoFlags === null;
   // How many routes in the current view have each kind of video (admin buttons)
@@ -228,7 +229,7 @@ export default function RouteList({
     : null;
 
   const clearFilters = () => {
-    setFilterGradeFrom(''); setFilterGradeTo(''); setFilterRatings([]);
+    setFilterGradeFrom(''); setFilterGradeTo(''); setFilterReaction('');
     setFilterHoldTypes([]); setFilterStyles([]); setShowHiddenAngles(false);
     setFilterVideoPrivate(false); setFilterVideoPublic(false); setFilterVideoAny(false);
   };
@@ -805,25 +806,30 @@ export default function RouteList({
 
           {showAdvanced && (
             <>
-              {/* Rating filter — any mix, e.g. 3, 4 and 5 stars */}
+              {/* Reaction filter — one at a time: tap to select, tap again to clear */}
               <div style={{ marginTop: '12px', marginBottom: '10px' }}>
-                <div style={filterLabelStyle}>Rating</div>
+                <div style={filterLabelStyle}>Reactions</div>
                 <div style={{ display: 'flex', gap: '4px' }}>
-                  {[1, 2, 3, 4, 5].map(r => {
-                    const on = filterRatings.includes(r);
+                  {[
+                    { key: 'liked', label: 'Liked', icon: 'thumbUp' },
+                    { key: 'bangers', label: 'Bangers', icon: 'fire' },
+                  ].map(({ key, label, icon }) => {
+                    const on = filterReaction === key;
                     return (
                       <button
-                        key={r} type="button" aria-pressed={on} aria-label={`${r} star${r > 1 ? 's' : ''}`}
-                        onClick={() => toggleFilter(filterRatings, setFilterRatings, r)}
+                        key={key} type="button" aria-pressed={on}
+                        onClick={() => setFilterReaction(on ? '' : key)}
                         style={{
                           flex: 1, minHeight: '44px', borderRadius: '8px', fontSize: '12px',
+                          display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
                           border: on ? '1.5px solid var(--accent)' : '1.5px solid rgba(26,10,0,0.1)',
                           background: on ? 'var(--accent-dim)' : 'transparent',
                           color: on ? 'var(--accent)' : 'var(--text-muted)',
                           cursor: 'pointer', fontWeight: 600,
                         }}
                       >
-                        {r}★
+                        <Icon name={icon} size={16} />
+                        {label}
                       </button>
                     );
                   })}
@@ -1035,12 +1041,13 @@ export default function RouteList({
               sent={urd[route.id]?.sent || false}
               flashed={urd[route.id]?.flashed || false}
               attempted={urd[route.id]?.attempted || false}
-              communityRating={cr[route.id]?.avg || 0}
-              ratingCount={cr[route.id]?.count || 0}
+              myReaction={urd[route.id]?.reaction || 0}
+              likeCount={cr[route.id]?.likes || 0}
+              bangerCount={cr[route.id]?.bangers || 0}
               communityGrade={cg[route.id]?.headline?.consensus || null}
               videoState={videoStateOf(route)}
               onView={() => onViewRoute(route, sorted.map(r => r.id))}
-              onRate={(rating) => onRateRoute(route.id, rating)}
+              onReact={(which) => onReactRoute(route.id, which)}
               onToggleSent={() => onToggleSent(route.id)}
               missingHoldCount={getMissingHoldCount(route, holdIdSet)}
               onRemoveFromPlaylist={activePlaylist && !isRecent ? () => onRemoveRouteFromPlaylist(route.id, activePlaylist) : null}

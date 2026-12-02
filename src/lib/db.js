@@ -62,17 +62,17 @@ export function deleteRoute(routeId) {
 
 // ─── user_route_data (per-user, per-route) ───────────────────────────────────
 
-/** This user's per-route data (sent/flashed/attempted/rating/angles/grades). */
+/** This user's per-route data (sent/flashed/attempted/reaction/angles/grades). */
 export function fetchUserRouteData(userId) {
   return supabase
     .from('user_route_data')
-    .select('route_id, sent, flashed, rating, angle_sends, angle_flashes, angle_attempts, grade_suggestions, attempted')
+    .select('route_id, sent, flashed, reaction, angle_sends, angle_flashes, angle_attempts, grade_suggestions, attempted')
     .eq('user_id', userId);
 }
 
-/** Every non-zero rating across all users (for community averages). */
-export function fetchAllRatings() {
-  return supabase.from('user_route_data').select('route_id, rating').gt('rating', 0);
+/** Every non-zero reaction across all users (1 = like, 2 = banger; for community counts). */
+export function fetchAllReactions() {
+  return supabase.from('user_route_data').select('route_id, reaction').gt('reaction', 0);
 }
 
 /** Every non-empty grade suggestion across all users (for community consensus). */
@@ -85,7 +85,7 @@ export function fetchAllGradeSuggestions() {
  * callers already derive the complete row from `current`, so behaviour matches
  * the previous inline upserts exactly. Adds user_id/route_id/updated_at + conflict key.
  *
- * fields: { sent, flashed, attempted, rating, angle_sends, angle_flashes, angle_attempts, grade_suggestions }
+ * fields: { sent, flashed, attempted, reaction, angle_sends, angle_flashes, angle_attempts, grade_suggestions }
  */
 export async function upsertUserRouteData(userId, routeId, fields) {
   const { error } = await supabase.from('user_route_data').upsert(

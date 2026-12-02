@@ -1,8 +1,8 @@
+import Icon from './Icon';
 import SentCycleButton from './SentCycleButton';
 import VideoBadge from './VideoBadge';
 
-export default function RouteCard({ route, sent, flashed, attempted, communityRating, ratingCount, communityGrade, videoState, onView, onRate, onToggleSent, missingHoldCount, onRemoveFromPlaylist }) {
-  const displayRating = Math.round(communityRating || 0);
+export default function RouteCard({ route, sent, flashed, attempted, myReaction, likeCount, bangerCount, communityGrade, videoState, onView, onReact, onToggleSent, missingHoldCount, onRemoveFromPlaylist }) {
   const hasAngleGrades = (route.angleGrades || []).length > 0;
   const hasMissing = (missingHoldCount || 0) > 0;
 
@@ -91,7 +91,7 @@ export default function RouteCard({ route, sent, flashed, attempted, communityRa
         </div>
       </div>
 
-      {/* ── RIGHT: Icons, rating, sent ── */}
+      {/* ── RIGHT: Icons, reactions, sent ── */}
       <div style={{
         display: 'flex', flexDirection: 'column', alignItems: 'flex-end',
         justifyContent: 'space-between', flexShrink: 0, gap: '6px',
@@ -145,31 +145,35 @@ export default function RouteCard({ route, sent, flashed, attempted, communityRa
           </span>
         </div>
 
-        {/* Bottom-right: community star rating */}
+        {/* Bottom-right: Like (thumb) and Banger (fire), each with its community count */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-          {[1, 2, 3, 4, 5].map(star => (
+          {[
+            { which: 'like', icon: 'thumbUp', label: 'Like', on: (myReaction || 0) >= 1, onColor: '#0047FF', count: likeCount },
+            { which: 'banger', icon: 'fire', label: 'Banger', on: (myReaction || 0) === 2, onColor: '#FF5A1F', count: bangerCount },
+          ].map(({ which, icon, label, on, onColor, count }) => (
             <button
-              key={star}
-              onClick={(e) => { e.stopPropagation(); onRate(star); }}
-              title={`Rate ${star} star${star > 1 ? 's' : ''}`}
+              key={which}
+              onClick={(e) => { e.stopPropagation(); onReact(which); }}
+              title={label}
+              aria-label={label}
+              aria-pressed={on}
               style={{
-                background: 'none', border: 'none', padding: '1px',
-                cursor: 'pointer', fontSize: '14px', lineHeight: 1,
-                color: star <= displayRating ? '#FFE800' : 'rgba(26,10,0,0.15)',
-                textShadow: star <= displayRating ? '0 1px 3px rgba(26,10,0,0.15)' : 'none',
+                background: 'none', border: 'none', padding: '10px 4px', margin: '-10px 0',
+                cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '2px',
+                color: on ? onColor : 'rgba(26,10,0,0.25)',
                 transition: 'color 0.1s, transform 0.1s',
               }}
-              onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.25)'; }}
+              onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.15)'; }}
               onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; }}
             >
-              {star <= displayRating ? '★' : '☆'}
+              <Icon name={icon} size={17} />
+              {count > 0 && (
+                <span style={{ fontSize: '10px', fontWeight: 600, lineHeight: 1, color: on ? onColor : 'rgba(26,10,0,0.4)' }}>
+                  {count}
+                </span>
+              )}
             </button>
           ))}
-          {ratingCount > 0 && (
-            <span style={{ fontSize: '9px', color: 'rgba(26,10,0,0.35)', marginLeft: '2px', lineHeight: 1 }}>
-              ({ratingCount})
-            </span>
-          )}
         </div>
       </div>
     </div>

@@ -305,7 +305,7 @@ export function getWarmupCeiling(sessions, gradeSystem, sessionOverride) {
  *
  * @param {Array} sessions  — all sessions
  * @param {Array} routes    — all routes (shared route data)
- * @param {Object} userRouteData — { [routeId]: { sent, flashed, rating, angleSends, gradeSuggestions, attempted } }
+ * @param {Object} userRouteData — { [routeId]: { sent, flashed, reaction, angleSends, gradeSuggestions, attempted } }
  * @param {Object} period   — period descriptor from makePeriod()
  * @param {string} gradeSystem — 'V' or 'Font'
  * @returns {Object}

@@ -33,7 +33,7 @@ import { enqueueSession, dequeueSession, recordFailure as recordSessionFailure, 
 
 // Strip per-user fields before writing to the shared routes table
 function stripPerUserFields(route) {
-  const { sent, rating, boardId, ...clean } = route;
+  const { sent, rating, reaction, boardId, ...clean } = route;
   if (clean.angleGrades) {
     clean.angleGrades = clean.angleGrades.map(({ sent: _s, ...ag }) => ag);
   }
@@ -195,8 +195,8 @@ export default function App() {
   const [allRoutes, setAllRoutes] = useState([]);
   const [sessions, setSessions]   = useState([]);
   const [playlists, setPlaylists] = useState([]);
-  const [userRouteData, setUserRouteData] = useState({}); // { [routeId]: { sent, flashed, rating, angleSends, gradeSuggestions, attempted } }
-  const [communityRatings, setCommunityRatings] = useState({}); // { [routeId]: { avg, count } }
+  const [userRouteData, setUserRouteData] = useState({}); // { [routeId]: { sent, flashed, reaction, angleSends, gradeSuggestions, attempted } }
+  const [communityReactions, setCommunityReactions] = useState({}); // { [routeId]: { likes, bangers } }
   // Raw grade-suggestion rows keyed by routeId then userId — community consensus is derived
   // from this via useMemo so it re-normalises whenever the user changes their grade system.
   const [gradeRowsByRoute, setGradeRowsByRoute] = useState({}); // { [routeId]: { [userId]: { headline?, angles? } } }
@@ -346,10 +346,10 @@ export default function App() {
   const loadDataFromSupabase = useCallback(async (userId, isFirstLoad, boardId) => {
     // Fire all queries in parallel — biggest startup speedup.
     // Routes + sessions are scoped to the active wall (boardId); the rest are user/global.
-    const [routeResult, urdResult, ratingResult, gradeResult, sessionResult, plResult, imgConfigResult, profilesResult] = await Promise.all([
+    const [routeResult, urdResult, reactionResult, gradeResult, sessionResult, plResult, imgConfigResult, profilesResult] = await Promise.all([
       db.fetchRoutes(boardId),
       db.fetchUserRouteData(userId),
-      db.fetchAllRatings(),
+      db.fetchAllReactions(),
       db.fetchAllGradeSuggestions(),
       // Sessions are a personal, cross-board log — fetch ALL walls (each row carries
       // board_id so the Sessions tab can filter/tag by wall). Not scoped to boardId.
@@ -415,25 +415,21 @@ export default function App() {
     const urdMap = {};
     if (urdResult.data) {
       for (const row of urdResult.data) {
-        urdMap[row.route_id] = { sent: row.sent, flashed: row.flashed || false, rating: row.rating, angleSends: row.angle_sends || [], angleFlashes: row.angle_flashes || [], angleAttempts: row.angle_attempts || [], gradeSuggestions: row.grade_suggestions || {}, attempted: row.attempted || false };
+        urdMap[row.route_id] = { sent: row.sent, flashed: row.flashed || false, reaction: row.reaction || 0, angleSends: row.angle_sends || [], angleFlashes: row.angle_flashes || [], angleAttempts: row.angle_attempts || [], gradeSuggestions: row.grade_suggestions || {}, attempted: row.attempted || false };
       }
     }
     setUserRouteData(urdMap);
 
-    // c) Community ratings
-    const ratingsMap = {};
-    if (ratingResult.data) {
-      for (const row of ratingResult.data) {
-        if (!ratingsMap[row.route_id]) ratingsMap[row.route_id] = { total: 0, count: 0 };
-        ratingsMap[row.route_id].total += row.rating;
-        ratingsMap[row.route_id].count += 1;
+    // c) Community reactions (likes = reaction >= 1, bangers = reaction 2)
+    const reactionsMap = {};
+    if (reactionResult.data) {
+      for (const row of reactionResult.data) {
+        if (!reactionsMap[row.route_id]) reactionsMap[row.route_id] = { likes: 0, bangers: 0 };
+        if (row.reaction >= 1) reactionsMap[row.route_id].likes += 1;
+        if (row.reaction === 2) reactionsMap[row.route_id].bangers += 1;
       }
     }
-    const avgMap = {};
-    for (const [rid, { total, count }] of Object.entries(ratingsMap)) {
-      avgMap[rid] = { avg: Math.round((total / count) * 10) / 10, count };
-    }
-    setCommunityRatings(avgMap);
+    setCommunityReactions(reactionsMap);
 
     // d) Community grade suggestion rows — store raw, derive consensus reactively
     const rowsByRoute = {};
@@ -1048,7 +1044,7 @@ export default function App() {
         let next = prev;
         for (const [routeId, delta] of Object.entries(sessionDelta)) {
           const current = prev[routeId] || {
-            sent: false, flashed: false, attempted: false, rating: 0,
+            sent: false, flashed: false, attempted: false, reaction: 0,
             angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {},
           };
 
@@ -1072,7 +1068,7 @@ export default function App() {
           const merged = { ...current, attempted, sent, flashed, angleAttempts, angleSends, angleFlashes };
 
           db.upsertUserRouteData(user.id, routeId, {
-            sent: merged.sent, flashed: merged.flashed, rating: merged.rating,
+            sent: merged.sent, flashed: merged.flashed, reaction: merged.reaction || 0,
             angle_sends: merged.angleSends, angle_flashes: merged.angleFlashes, angle_attempts: merged.angleAttempts,
             grade_suggestions: merged.gradeSuggestions || {}, attempted: merged.attempted,
           });
@@ -1472,10 +1468,10 @@ export default function App() {
   const markAttempted = useCallback((routeId) => {
     if (!user) return;
     setUserRouteData(prev => {
-      const current = prev[routeId] || { sent: false, flashed: false, rating: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
+      const current = prev[routeId] || { sent: false, flashed: false, reaction: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
       if (current.attempted) return prev; // already set — idempotent
       db.upsertUserRouteData(user.id, routeId, {
-        sent: current.sent, flashed: current.flashed || false, rating: current.rating,
+        sent: current.sent, flashed: current.flashed || false, reaction: current.reaction || 0,
         angle_sends: current.angleSends, angle_flashes: current.angleFlashes || [], angle_attempts: current.angleAttempts || [],
         grade_suggestions: current.gradeSuggestions || {}, attempted: true,
       });
@@ -1809,30 +1805,34 @@ export default function App() {
     setSettings(prev => ({ ...prev, [key]: val }));
   }, [setSettings]);
 
-  const rateRoute = useCallback((routeId, newRating) => {
+  // Like / Banger: one level per user per route (0 none, 1 like, 2 banger; a banger includes a like).
+  //   thumb tap: reaction >= 1 -> 0, otherwise -> 1.   fire tap: reaction 2 -> 1 (keeps the like), otherwise -> 2.
+  const reactToRoute = useCallback((routeId, which) => {
     if (!user) return;
     setUserRouteData(prev => {
-      const current = prev[routeId] || { sent: false, flashed: false, rating: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
-      const finalRating = current.rating === newRating ? 0 : newRating;
+      const current = prev[routeId] || { sent: false, flashed: false, reaction: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
+      const before = current.reaction || 0;
+      const after = which === 'like'
+        ? (before >= 1 ? 0 : 1)
+        : (before === 2 ? 1 : 2);
+      if (after === before) return prev;
       db.upsertUserRouteData(user.id, routeId, {
-        sent: current.sent, flashed: current.flashed || false, rating: finalRating,
+        sent: current.sent, flashed: current.flashed || false, reaction: after,
         angle_sends: current.angleSends, angle_flashes: current.angleFlashes || [], angle_attempts: current.angleAttempts || [],
         grade_suggestions: current.gradeSuggestions || {}, attempted: current.attempted || false,
       });
-      // Optimistically update community average
-      setCommunityRatings(prevR => {
-        const old = prevR[routeId] || { avg: 0, count: 0 };
-        const oldTotal = old.avg * old.count;
-        const wasRated = current.rating > 0;
-        const isRated = finalRating > 0;
-        let newTotal, newCount;
-        if (wasRated && isRated)       { newTotal = oldTotal - current.rating + finalRating; newCount = old.count; }
-        else if (!wasRated && isRated) { newTotal = oldTotal + finalRating; newCount = old.count + 1; }
-        else if (wasRated && !isRated) { newTotal = oldTotal - current.rating; newCount = old.count - 1; }
-        else { return prevR; }
-        return { ...prevR, [routeId]: { avg: newCount > 0 ? Math.round((newTotal / newCount) * 10) / 10 : 0, count: newCount } };
+      // Optimistically adjust community counts by the before/after difference
+      setCommunityReactions(prevR => {
+        const old = prevR[routeId] || { likes: 0, bangers: 0 };
+        return {
+          ...prevR,
+          [routeId]: {
+            likes: Math.max(0, old.likes + (after >= 1 ? 1 : 0) - (before >= 1 ? 1 : 0)),
+            bangers: Math.max(0, old.bangers + (after === 2 ? 1 : 0) - (before === 2 ? 1 : 0)),
+          },
+        };
       });
-      return { ...prev, [routeId]: { ...current, rating: finalRating } };
+      return { ...prev, [routeId]: { ...current, reaction: after } };
     });
   }, [user]);
 
@@ -1844,7 +1844,7 @@ export default function App() {
   const cycleSentState = useCallback((routeId) => {
     if (!user) return;
     setUserRouteData(prev => {
-      const current = prev[routeId] || { sent: false, flashed: false, rating: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
+      const current = prev[routeId] || { sent: false, flashed: false, reaction: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
       // Derive current state and next state
       const currentState = current.flashed ? 'flash' : current.sent ? 'sent' : current.attempted ? 'tried' : 'empty';
       const nextState = currentState === 'empty' ? 'tried'
@@ -1855,7 +1855,7 @@ export default function App() {
       const newFlashed   = nextState === 'flash';
       const newAttempted = nextState !== 'empty';
       db.upsertUserRouteData(user.id, routeId, {
-        sent: newSent, flashed: newFlashed, rating: current.rating,
+        sent: newSent, flashed: newFlashed, reaction: current.reaction || 0,
         angle_sends: current.angleSends, angle_flashes: current.angleFlashes || [], angle_attempts: current.angleAttempts || [],
         grade_suggestions: current.gradeSuggestions || {}, attempted: newAttempted,
       });
@@ -2022,7 +2022,7 @@ export default function App() {
   const cycleAngleSentState = useCallback((routeId, angle) => {
     if (!user) return;
     setUserRouteData(prev => {
-      const current = prev[routeId] || { sent: false, flashed: false, rating: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
+      const current = prev[routeId] || { sent: false, flashed: false, reaction: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
       const sendsArr    = current.angleSends    || [];
       const flashesArr  = current.angleFlashes  || [];
       const attemptsArr = current.angleAttempts || [];
@@ -2066,7 +2066,7 @@ export default function App() {
 
       const willBeAttempted = nextState !== 'empty' || current.attempted;
       db.upsertUserRouteData(user.id, routeId, {
-        sent: current.sent, flashed: current.flashed || false, rating: current.rating,
+        sent: current.sent, flashed: current.flashed || false, reaction: current.reaction || 0,
         angle_sends: newSends, angle_flashes: newFlashes, angle_attempts: newAttempts,
         grade_suggestions: current.gradeSuggestions || {}, attempted: willBeAttempted,
       });
@@ -2142,7 +2142,7 @@ export default function App() {
     if (!user) return;
 
     setUserRouteData(prev => {
-      const current = prev[routeId] || { sent: false, rating: 0, angleSends: [], angleFlashes: [], angleAttempts: [], attempted: false };
+      const current = prev[routeId] || { sent: false, reaction: 0, angleSends: [], angleFlashes: [], angleAttempts: [], attempted: false };
       const oldSuggestions = current.gradeSuggestions || {};
       const gradeSuggestions = { ...oldSuggestions };
       if (headline !== undefined) {
@@ -2155,7 +2155,7 @@ export default function App() {
         }
       }
       db.upsertUserRouteData(user.id, routeId, {
-        sent: current.sent, flashed: current.flashed || false, rating: current.rating,
+        sent: current.sent, flashed: current.flashed || false, reaction: current.reaction || 0,
         angle_sends: current.angleSends, angle_flashes: current.angleFlashes || [], angle_attempts: current.angleAttempts || [],
         grade_suggestions: gradeSuggestions, attempted: true,
       });
@@ -2795,7 +2795,7 @@ export default function App() {
           onAddVideo: videoUploads.startUpload,
           videoSessionAngle: activeSession?.boardAngle ?? null,
           imgSrc, imgSrcSet, imgSizes,
-          userRouteData, communityRatings, communityGrades,
+          userRouteData, communityReactions, communityGrades,
           profilesById, displayName,
           onClose: handleClose,
           onEdit: startEditRoute,
@@ -2966,11 +2966,11 @@ export default function App() {
           playlists={playlists}
           allHolds={allHolds}
           userRouteData={userRouteData}
-          communityRatings={communityRatings}
+          communityReactions={communityReactions}
           communityGrades={communityGrades}
           onViewRoute={viewRoute}
           onCreateNew={() => { resetCreate(); setView('create'); }}
-          onRateRoute={rateRoute}
+          onReactRoute={reactToRoute}
           onToggleSent={cycleSentState}
           onCreatePlaylist={createPlaylist}
           onDeletePlaylist={deletePlaylist}
