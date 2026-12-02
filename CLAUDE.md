@@ -8,7 +8,7 @@ Multiple users share one physical board. Any user can create routes, and all rou
 
 **What's per-user (private):**
 - **Sent status** — each user tracks their own sends independently. Climber A may have sent a route while Climber B hasn't.
-- **Star ratings** — each user submits their own rating. The route card shows the **community average** of all ratings. The same star UI both displays the average and lets the user contribute their own.
+- **Like / Banger** — each user can like a route (thumb) or call it a banger (fire icon, not an emoji). A banger includes a like: one level per user, stored as `reaction` (0 none, 1 like, 2 banger). The route card shows the community counts (likes include bangers) and lights the icons you've given. Thumb toggles the like (un-liking drops a banger too); fire toggles the banger (un-firing keeps the like). These replaced the 1–5 star rating on 2026-12-02.
 - **Playlists** — users create private playlists to organise routes for their sessions. Playlists can optionally be shared between users.
 - **Sessions** — each user's session data (sends, attempts, angles climbed) is their own.
 
@@ -71,7 +71,7 @@ wall starts empty). Per-board boardRegion lives in `boards.specs.boardRegion`.
 | Table | PK | Content |
 |-------|----------|---------|
 | `routes` | `id` (text) | `user_id` (creator), `board_id` (which wall), `data` (route JSON, per-user fields stripped), timestamps |
-| `user_route_data` | (`user_id`, `route_id`) | per-user `sent`, `flashed`, `attempted`, `rating`, `angle_sends[]`, `angle_flashes[]`, `angle_attempts[]`, `grade_suggestions` (jsonb), timestamps |
+| `user_route_data` | (`user_id`, `route_id`) | per-user `sent`, `flashed`, `attempted`, `reaction` (0/1/2 like/banger), `rating` (old 1–5 stars: no longer read or written, kept as history), `angle_sends[]`, `angle_flashes[]`, `angle_attempts[]`, `grade_suggestions` (jsonb), timestamps |
 | `sessions` | `id` (text) | `user_id`, `board_id` (which wall), `data` (full session JSON), timestamps |
 | `board_settings` | `key` (text) | `data` (JSON blob) — shared board config |
 | `profiles` | `user_id` | `display_name` (globally unique), `is_admin`, timestamps |
@@ -98,6 +98,7 @@ wall starts empty). Per-board boardRegion lives in `boards.specs.boardRegion`.
 - `008_rls_tenant_isolation.sql` — **multi-wall Phase 2c (applied to prod 2026-06-08):** real per-wall tenant isolation + per-board admin enforcement. Adds `app_is_member`/`app_is_admin` helpers; routes/ratings → members-only reads, route admin → board admin (drops the hardcoded email), `board_settings` writes → board admin of the key, `board_members` self-join → public-only (private via the 007 code fn), `boards` → public-or-member read. Atomic (begin/commit) with a commented ROLLBACK block. Verified by `scripts/verify_2c_rls.mjs` (22/22). Backup `pre-2c`, rollback tag `v1.8-pre-multiwall-2c`.
 - `011_route_videos.sql` — **route videos (applied to prod 2026-11-05):** `route_videos` table, private `route-videos` bucket + storage policies, and the write functions (`create_route_video`, `finish_route_video`, `set_route_video_public`, `delete_route_video_row`, `list_orphan_route_videos`, `route_videos_usage`). Uploads stop at 800 MB in total (`route_videos_cap_bytes()`) because going over the Free plan's 1 GB can restrict the whole project. The consent wording is checked here and must match `CONSENT_TEXT` in `src/utils/routeVideos.js`. Verified by `scripts/verify_route_videos.mjs` (60 checks). Rollback tag `v1.11-pre-route-videos`.
 - `012_route_video_angle.sql` — **video angle (applied to prod 2026-11-06):** nullable `route_videos.angle` (0–90 sanity check; the app's slider holds the wall's real range), `create_route_video` gains `p_angle` (with a default, so phones on the previous app version keep uploading), `set_route_video_angle` for the uploader or a wall admin. Verified by `scripts/verify_route_videos.mjs` (74 checks). Rollback tag `v1.12-pre-video-angle`.
+- `014_route_reactions.sql` — **like / banger (applied to prod 2026-12-02):** `user_route_data.reaction` smallint 0–2 (0 none, 1 like, 2 banger), filled from the old stars (5★ → banger, 4★ → like, 1–3★ → nothing: 3 bangers, 10 likes). `rating` is left untouched as history and the revert path. Must be live before an app version that selects `reaction`. Backup `pre-reactions`, rollback tag `v1.15-pre-reactions`.
 - `scripts/dump_schema.sql` — paste into the Supabase SQL editor to dump live RLS/defaults/FKs/indexes for reconciliation (the parts OpenAPI can't expose).
 
 ### Supabase Sync Pattern
@@ -138,10 +139,10 @@ wall starts empty). Per-board boardRegion lives in `boards.specs.boardRegion`.
 | `src/components/BoardImageUpdateView.jsx` | ~1790 | Board-image wizard: upload → crop → align → fine-tune → confirm, with perspective warp |
 | `src/components/HoldEditorView.jsx` | ~810 | Individual hold polygon + metadata editor |
 | `src/components/HoldOverlay.jsx` | ~126 | SVG per-hold render for route view (outlines + labels) |
-| `src/components/RouteList.jsx` | ~1085 | Routes list: a search box at the top (route name or setter), sort, filter (two-handle grade slider, angle-grades + video filters on one row, and multi-select star rating under Advanced), hide-sent, playlists + shared-playlist browse. Filters survive opening a route via `filterMemory`, a ref held in App, because this component unmounts while a route is open |
+| `src/components/RouteList.jsx` | ~1085 | Routes list: a search box at the top (route name or setter), sort, filter (two-handle grade slider, angle-grades + video filters on one row, and Liked / Bangers chips under Advanced, one at a time); sort includes Popular (bangers, then likes), hide-sent, playlists + shared-playlist browse. Filters survive opening a route via `filterMemory`, a ref held in App, because this component unmounts while a route is open |
 | `src/components/GradeRange.jsx` | ~37 | One-bar, two-handle grade slider: two stacked native range inputs. CSS in `App.css` |
 | `src/components/VideoBadge.jsx` | ~29 | Camera badge for route cards and filters: blue public, yellow private |
-| `src/components/RouteCard.jsx` | ~182 | Route card (grade, angle, 4-state send, rating, missing-hold indicator) |
+| `src/components/RouteCard.jsx` | ~182 | Route card (grade, angle, 4-state send, like + banger buttons with counts, missing-hold indicator) |
 | `src/components/RouteViewCard.jsx` | ~319 | Full viewRoute presentation for one route (used by the swipe carousel) |
 | `src/components/RouteForm.jsx` | ~226 | Route create/edit form with auto hold-type collection |
 | `src/components/SentCycleButton.jsx` | ~92 | 4-state send control: empty → tried → sent → flash |
@@ -221,12 +222,12 @@ wall starts empty). Per-board boardRegion lives in `boards.specs.boardRegion`.
 ```json
 {
   "sent": false, "flashed": false, "attempted": false,
-  "rating": 0,
+  "reaction": 0,
   "angleSends": [30], "angleFlashes": [], "angleAttempts": [30],
   "gradeSuggestions": { "headline": "V4", "angles": { "30": "V4" } }
 }
 ```
-*All per-user. Send state is a 4-state cycle (empty → tried → sent → flash), tracked both route-wide (`sent`/`flashed`/`attempted`) and per-angle (`angleSends`/`angleFlashes`/`angleAttempts`). The route card shows the **community average** rating and **community-consensus** grade (derived in App.jsx from everyone's `gradeSuggestions`, re-normalised to the viewer's grade system).*
+*All per-user. Send state is a 4-state cycle (empty → tried → sent → flash), tracked both route-wide (`sent`/`flashed`/`attempted`) and per-angle (`angleSends`/`angleFlashes`/`angleAttempts`). The route card shows **community like/banger counts** and **community-consensus** grade (derived in App.jsx from everyone's `gradeSuggestions`, re-normalised to the viewer's grade system).*
 ```
 
 ### Hold

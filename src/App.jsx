@@ -1809,30 +1809,29 @@ export default function App() {
   //   thumb tap: reaction >= 1 -> 0, otherwise -> 1.   fire tap: reaction 2 -> 1 (keeps the like), otherwise -> 2.
   const reactToRoute = useCallback((routeId, which) => {
     if (!user) return;
-    setUserRouteData(prev => {
-      const current = prev[routeId] || { sent: false, flashed: false, reaction: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
-      const before = current.reaction || 0;
-      const after = which === 'like'
-        ? (before >= 1 ? 0 : 1)
-        : (before === 2 ? 1 : 2);
-      if (after === before) return prev;
-      db.upsertUserRouteData(user.id, routeId, {
-        sent: current.sent, flashed: current.flashed || false, reaction: after,
-        angle_sends: current.angleSends, angle_flashes: current.angleFlashes || [], angle_attempts: current.angleAttempts || [],
-        grade_suggestions: current.gradeSuggestions || {}, attempted: current.attempted || false,
-      });
-      // Optimistically adjust community counts by the before/after difference
-      setCommunityReactions(prevR => {
-        const old = prevR[routeId] || { likes: 0, bangers: 0 };
-        return {
-          ...prevR,
-          [routeId]: {
-            likes: Math.max(0, old.likes + (after >= 1 ? 1 : 0) - (before >= 1 ? 1 : 0)),
-            bangers: Math.max(0, old.bangers + (after === 2 ? 1 : 0) - (before === 2 ? 1 : 0)),
-          },
-        };
-      });
-      return { ...prev, [routeId]: { ...current, reaction: after } };
+    // Worked out from the ref, OUTSIDE any state updater: React runs updaters twice
+    // in dev, which would save twice and count the like twice.
+    const current = userRouteDataRef.current[routeId] || { sent: false, flashed: false, reaction: 0, angleSends: [], angleFlashes: [], angleAttempts: [], gradeSuggestions: {}, attempted: false };
+    const before = current.reaction || 0;
+    // Thumb toggles the like (un-liking also drops a banger, since a banger includes a like).
+    // Fire toggles the banger; un-firing keeps the like.
+    const after = which === 'like'
+      ? (before >= 1 ? 0 : 1)
+      : (before === 2 ? 1 : 2);
+    const next = { ...current, reaction: after };
+    userRouteDataRef.current = { ...userRouteDataRef.current, [routeId]: next }; // a quick second tap sees this one
+    setUserRouteData(prev => ({ ...prev, [routeId]: { ...(prev[routeId] || current), reaction: after } }));
+    db.upsertUserRouteData(user.id, routeId, {
+      sent: current.sent, flashed: current.flashed || false, reaction: after,
+      angle_sends: current.angleSends, angle_flashes: current.angleFlashes || [], angle_attempts: current.angleAttempts || [],
+      grade_suggestions: current.gradeSuggestions || {}, attempted: current.attempted || false,
+    });
+    // Optimistically adjust community counts by the before/after difference
+    const dLikes = (after >= 1 ? 1 : 0) - (before >= 1 ? 1 : 0);
+    const dBangers = (after === 2 ? 1 : 0) - (before === 2 ? 1 : 0);
+    setCommunityReactions(prevR => {
+      const old = prevR[routeId] || { likes: 0, bangers: 0 };
+      return { ...prevR, [routeId]: { likes: Math.max(0, old.likes + dLikes), bangers: Math.max(0, old.bangers + dBangers) } };
     });
   }, [user]);
 
