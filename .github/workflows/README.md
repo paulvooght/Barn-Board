@@ -8,6 +8,12 @@ every 2 days so it never goes idle, and fails loudly (GitHub emails the repo
 owner) if the ping doesn't get a real response, so it also acts as an
 early-warning monitor.
 
+⚠️ **It didn't stop the pause on 2026-12-02.** Every ping succeeded (HTTP 200,
+last on Nov 29) and Supabase still paused the project for "7 days of
+inactivity", so an anon read like this one doesn't count as activity. Treat
+this workflow as a pause *alarm*, not a guarantee. Backups run weekly on the
+owner's Mac (`scripts/install_weekly_backup.sh`), not here: the repo is public.
+
 It needs two repository secrets to run. To add them:
 
 1. Go to the GitHub repo → **Settings** → **Secrets and variables** → **Actions**

@@ -45,5 +45,29 @@ for (const table of TABLES) {
   grandTotal += rows.length;
 }
 
+// Login accounts (auth.users) aren't a normal table, so the loop above can't
+// read them. Without this list, every user_id in the backup would be an
+// unknown number if the project were ever lost. It holds emails and account
+// details only: passwords are never included, so a restore means everyone
+// resets their password.
+{
+  const users = [];
+  let page = 1;
+  while (true) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) { console.error(`  auth_users: ERROR — ${error.message}`); hadError = true; break; }
+    users.push(...data.users.map(u => ({
+      id: u.id, email: u.email, created_at: u.created_at,
+      last_sign_in_at: u.last_sign_in_at, email_confirmed_at: u.email_confirmed_at,
+      user_metadata: u.user_metadata,
+    })));
+    if (data.users.length < 1000) break;
+    page += 1;
+  }
+  writeFileSync(`${dir}/auth_users.json`, JSON.stringify(users, null, 2));
+  console.log(`  ${'auth_users'.padEnd(18)} ${users.length} rows`);
+  grandTotal += users.length;
+}
+
 console.log(`\n${hadError ? '⚠ completed WITH ERRORS' : '✓ backup complete'} → ${dir}  (${grandTotal} rows total)`);
 process.exit(hadError ? 1 : 0);
