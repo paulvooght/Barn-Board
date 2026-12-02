@@ -1,14 +1,21 @@
-# Keeps the Supabase project awake.
+# Keeps the Supabase project awake, and raises the alarm if it isn't.
 #
-# Why: the free Supabase plan auto-pauses a project after ~7 days with no
-# API activity. When that happens, the project's URL stops resolving and
-# the whole app goes down until someone manually restores it from the
-# Supabase dashboard. This workflow pings the database on a schedule so
-# that never happens.
+# Why: the free Supabase plan pauses a project after 7 days of "inactivity".
+# When that happens the project's URL stops resolving and the whole app is
+# down until someone restores it from the Supabase dashboard.
 #
-# Why every 2 days: the pause threshold is ~7 days, so running every 2
-# days leaves plenty of slack for a missed or delayed run (GitHub does not
-# guarantee scheduled workflows fire at the exact minute).
+# What counts as activity: on 2026-12-02 the project was paused even though
+# this job had read the `boards` table (HTTP 200) every 2 days, so a plain
+# anon read doesn't count. Since then it calls keepalive_ping() (migration
+# 013), which UPDATEs one heartbeat row: a real committed write. Only
+# Supabase knows exactly what it counts, so this is our best signal, not a
+# guarantee.
+#
+# Why daily: a missed or late GitHub run (scheduled runs aren't guaranteed
+# to fire on time) still leaves days of slack before the 7-day limit.
+#
+# If it fails, GitHub emails the repo owner. A failure usually means the
+# project is paused: restore it from the Supabase dashboard.
 #
 # Gotcha: GitHub automatically disables scheduled workflows in a repo
 # after 60 days with no commits to the repo at all. GitHub emails the repo
@@ -22,43 +29,38 @@ name: Supabase Keepalive
 
 on:
   schedule:
-    # Every 2 days at 09:00 UTC.
-    - cron: "0 9 */2 * *"
+    # Every day at 09:00 UTC.
+    - cron: "0 9 * * *"
   workflow_dispatch: {}
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase REST API
+      - name: Write the heartbeat row
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          # Hit PostgREST directly (not just the CDN edge) so this proves
-          # the database itself is reachable and awake.
-          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
+          # keepalive_ping() updates one row and returns its timestamp.
+          RESP=$(curl -s --max-time 30 -w "\n%{http_code}" -X POST \
             -H "apikey: $SUPABASE_ANON_KEY" \
             -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
-            "$SUPABASE_URL/rest/v1/boards?select=id&limit=1")
+            -H "Content-Type: application/json" \
+            -d '{}' \
+            "$SUPABASE_URL/rest/v1/rpc/keepalive_ping")
+          HTTP_CODE=$(echo "$RESP" | tail -n 1)
+          BODY=$(echo "$RESP" | sed '$d')
 
-          echo "Supabase responded with HTTP $HTTP_CODE"
+          echo "Supabase responded with HTTP $HTTP_CODE: $BODY"
 
-          # The "boards" table's RLS policy only grants SELECT to
-          # authenticated users, so an anon request legitimately gets back
-          # an empty result, or a 401/403/406. Any of those still mean the
-          # request made a full round trip to Postgres and back, so they
-          # all count as success. A connection failure, DNS failure,
-          # timeout ("000"), or any 5xx means the project is likely down
-          # or paused, so those are treated as failure.
-          case "$HTTP_CODE" in
-            200|401|403|406)
-              echo "Keepalive ping succeeded."
-              ;;
-            *)
-              echo "Keepalive ping FAILED (HTTP $HTTP_CODE)."
-              echo "The Supabase project is likely paused (free-tier projects auto-pause after ~7 days of inactivity)."
-              echo "Fix: go to https://supabase.com/dashboard, open the project, and restore/unpause it."
-              exit 1
-              ;;
-          esac
+          # Success = 200 and a timestamp back. Anything else (DNS failure or
+          # timeout "000", 5xx, 404 because the function is missing) fails.
+          if [ "$HTTP_CODE" = "200" ] && echo "$BODY" | grep -qE '"[0-9]{4}-[0-9]{2}-[0-9]{2}T'; then
+            echo "Keepalive write succeeded."
+          else
+            echo "Keepalive FAILED."
+            echo "The Supabase project is probably paused."
+            echo "Fix: go to https://supabase.com/dashboard, open the project, and restore it."
+            exit 1
+          fi
